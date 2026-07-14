@@ -245,6 +245,9 @@
     const tools = memo.querySelector('.header .tools');
     if (!tools) return;
 
+    const menu = tools.querySelector(':scope > .base-menu-wrapper');
+    if (!menu) return;
+
     const button = document.createElement('button');
     button.type = 'button';
     button.className = BUTTON_CLASS;
@@ -275,15 +278,22 @@
     button.addEventListener('click', (event) => handleCopy(event, false));
     button.addEventListener('contextmenu', (event) => handleCopy(event, true));
 
-    const menu = tools.querySelector('.base-menu-wrapper');
-    tools.insertBefore(button, menu || null);
+    tools.insertBefore(button, menu);
+  }
+
+  function collectMemos(root, memos) {
+    if (!(root instanceof Element)) return;
+
+    const ownerMemo = root.closest(MEMO_SELECTOR);
+    if (ownerMemo) memos.add(ownerMemo);
+
+    root.querySelectorAll(MEMO_SELECTOR).forEach((memo) => memos.add(memo));
   }
 
   function enhanceWithin(root) {
-    if (!(root instanceof Element)) return;
-
-    if (root.matches(MEMO_SELECTOR)) enhanceMemo(root);
-    root.querySelectorAll(MEMO_SELECTOR).forEach(enhanceMemo);
+    const memos = new Set();
+    collectMemos(root, memos);
+    memos.forEach(enhanceMemo);
   }
 
   function start() {
@@ -291,9 +301,18 @@
     enhanceWithin(document.documentElement);
 
     const observer = new MutationObserver((mutations) => {
+      const affectedMemos = new Set();
+
       for (const mutation of mutations) {
-        mutation.addedNodes.forEach(enhanceWithin);
+        if (mutation.target instanceof Element) {
+          const targetMemo = mutation.target.closest(MEMO_SELECTOR);
+          if (targetMemo) affectedMemos.add(targetMemo);
+        }
+
+        mutation.addedNodes.forEach((node) => collectMemos(node, affectedMemos));
       }
+
+      affectedMemos.forEach(enhanceMemo);
     });
 
     observer.observe(document.body, { childList: true, subtree: true });
