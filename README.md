@@ -1,23 +1,33 @@
-# flomo Copy Note
+# SnowmanUserScripts
 
-一个用于 flomo 网页版的 Tampermonkey 用户脚本，为每条笔记添加 Markdown 复制按钮。
+个人使用的油猴脚本仓库。每个脚本功能放在独立目录中，并维护自己的说明文档、脚本入口和测试资源。
 
-## 功能
+## 脚本列表
 
-- 左键复制按钮：复制 Markdown 正文，默认排除标签
-- 右键复制按钮：复制包含标签的 Markdown 内容
-- 保留段落、列表、链接、引用、强调和代码块等格式
-- 自动处理滚动加载和页面动态更新
-- 按钮样式与 flomo 原生“更多”按钮保持一致
+| 脚本 | 功能 | 安装文件 |
+| --- | --- | --- |
+| [豆瓣 ↔ Bangumi 收藏同步助手](./douban-bangumi-sync/README.md) | 在豆瓣和 Bangumi 之间预览并双向同步收藏 | [安装脚本](./douban-bangumi-sync/douban-bangumi-sync.user.js) |
+| [flomo 笔记复制按钮](./flomo-copy-note/README.md) | 将 flomo 笔记复制为 Markdown | [安装脚本](./flomo-copy-note/flomo-copy-note.user.js) |
 
-## 安装
+## 目录结构
 
-1. 安装 Tampermonkey。
-2. 新建用户脚本。
-3. 将 `flomo-copy-note.user.js` 的内容粘贴进去并保存。
-4. 打开或刷新 `https://v.flomoapp.com/`。
+```text
+.
+├─ douban-bangumi-sync/
+│  ├─ douban-bangumi-sync.user.js
+│  ├─ README.md
+│  └─ tests/
+├─ flomo-copy-note/
+│  ├─ flomo-copy-note.user.js
+│  └─ README.md
+└─ README.md
+```
 
-## 使用
+## 仓库约定
 
-- 左键点击复制图标，复制不含标签的笔记正文。
-- 右键点击复制图标，复制包含标签的完整笔记内容。
+- 一个脚本功能对应一个顶层目录，目录使用小写 kebab-case 命名。
+- 可安装入口以 `.user.js` 结尾，并与目录使用相同名称。
+- 每个脚本目录必须包含独立的 `README.md`，说明功能、安装方式和使用方法。
+- 测试、测试页面和脚本专用资源放在对应脚本目录内，不共用根目录。
+
+安装或开发某个脚本时，请进入其目录查看详细说明。
