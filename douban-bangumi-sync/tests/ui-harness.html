@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>同步助手 UI Harness</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: #3b3935;
+      background: #f3f0e9;
+      font-family: system-ui, sans-serif;
+    }
+
+    main {
+      width: min(880px, calc(100% - 40px));
+      margin: 80px auto;
+      padding: 32px;
+      border: 1px solid #d9d4c8;
+      border-radius: 18px;
+      background: white;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>同步助手本地界面测试页</h1>
+    <p>此页面没有连接真实站点，只用于检查 Shadow DOM 界面、响应式布局和交互状态。</p>
+  </main>
+  <script>
+    const mockStorage = {
+      'dbbs-config-v1': {
+        doubanProfile: 'test-user',
+        bangumiProfile: 'test-user',
+        direction: 'douban-bangumi',
+        media: 'anime',
+        statuses: ['wish', 'collect'],
+        writeDelaySeconds: 3,
+        overwriteMetadata: false,
+        readGapMs: 900,
+      },
+    };
+
+    window.GM_getValue = (key, fallback) => mockStorage[key] ?? fallback;
+    window.GM_setValue = (key, value) => {
+      mockStorage[key] = value;
+    };
+    window.GM_deleteValue = (key) => {
+      delete mockStorage[key];
+    };
+    window.GM_registerMenuCommand = () => {};
+    window.mockWrites = [];
+
+    const emptyDoubanPage = '<html><body><span class="subject-num">0 / 0</span><div id="content"><div class="grid-view"></div></div></body></html>';
+    const emptyBangumiPage = '<html><body><ul id="browserItemList"></ul></body></html>';
+
+    const doubanWishPage = `
+      <html><body>
+        <span class="subject-num">1-1 / 1</span>
+        <div id="content"><div class="grid-view">
+          <div class="item">
+            <div class="pic"><img src=""></div>
+            <div class="info"><ul>
+              <li class="title"><a href="https://movie.douban.com/subject/10001/"><em>未来日记</em> / 未来日記</a></li>
+              <li class="intro">2011-10-09(日本) / 动画 / 日语</li>
+              <li><span class="date">2025-01-02</span></li>
+            </ul></div>
+          </div>
+        </div></div>
+      </body></html>`;
+
+    const doubanCollectPage = `
+      <html><body>
+        <span class="subject-num">1-1 / 1</span>
+        <div id="content"><div class="grid-view">
+          <div class="item">
+            <div class="pic"><img src=""></div>
+            <div class="info"><ul>
+              <li class="title"><a href="https://movie.douban.com/subject/10002/"><em>笨拙之极的上野</em> / 上野さんは不器用</a></li>
+              <li class="intro">2019-01-06(日本) / 动画 / 日语</li>
+              <li><span class="rating4-t"></span><span class="date">2025-02-03</span></li>
+              <li><span class="comment">本地测试短评</span></li>
+            </ul></div>
+          </div>
+        </div></div>
+      </body></html>`;
+
+    const bangumiDoingPage = `
+      <html><body><ul id="browserItemList">
+        <li>
+          <h3><a class="l" href="/subject/247417">笨拙之极的上野</a><span class="grey">上野さんは不器用</span></h3>
+          <div class="info">2019年1月6日<div class="collectInfo">2025-2-3 / 标签: 动画 <span class="starlight stars8"></span></div></div>
+          <div id="comment_box">本地测试短评</div>
+        </li>
+      </ul></body></html>`;
+
+    const bangumiSearchPage = `
+      <html><body><ul id="browserItemList">
+        <li>
+          <h3><a class="l" href="/subject/8322">未来日记</a><span class="grey">未来日記</span></h3>
+          <div class="info">2011年10月9日</div>
+        </li>
+      </ul></body></html>`;
+
+    const bangumiHomePage = `
+      <html><body>
+        <div id="dock"><ul><li class="first"><a href="https://bangumi.tv/user/test-user" title="时光机">测试账号</a></li></ul></div>
+      </body></html>`;
+
+    const bangumiCollectForm = `
+      <html><body>
+        <form id="collectBoxForm" action="/subject/8322/interest/update?gh=mock-token" method="post">
+          <label><input type="radio" name="interest" value="1" checked>想看</label>
+          <label><input type="radio" name="interest" value="2">看过</label>
+          <input type="hidden" name="rating" value="0">
+          <input type="text" name="tags" value="">
+          <textarea name="comment"></textarea>
+          <input type="checkbox" name="privacy" value="1">
+        </form>
+      </body></html>`;
+
+    window.GM_xmlhttpRequest = (options) => {
+      let responseText = '';
+      if (
+        options.method === 'POST'
+        && /bangumi\.tv\/subject\/8322\/interest\/update/.test(options.url)
+      ) {
+        window.mockWrites.push({
+          method: options.method,
+          url: options.url,
+          data: options.data,
+        });
+        responseText = '<html><body>保存成功</body></html>';
+      } else if (/bangumi\.tv\/update\/8322/.test(options.url)) {
+        responseText = bangumiCollectForm;
+      } else if (/^https:\/\/bangumi\.tv\/?$/.test(options.url)) {
+        responseText = bangumiHomePage;
+      } else if (/movie\.douban\.com\/people\/test-user\/wish/.test(options.url)) {
+        responseText = doubanWishPage;
+      } else if (/movie\.douban\.com\/people\/test-user\/collect/.test(options.url)) {
+        responseText = doubanCollectPage;
+      } else if (/movie\.douban\.com\/people\/test-user\/do/.test(options.url)) {
+        responseText = emptyDoubanPage;
+      } else if (/bangumi\.tv\/anime\/list\/test-user\/do/.test(options.url)) {
+        responseText = bangumiDoingPage;
+      } else if (/bangumi\.tv\/anime\/list\/test-user\//.test(options.url)) {
+        responseText = emptyBangumiPage;
+      } else if (/bangumi\.tv\/subject_search\//.test(options.url)) {
+        responseText = bangumiSearchPage;
+      } else {
+        window.setTimeout(() => options.onload({
+          status: 404,
+          responseText: '',
+          finalUrl: options.url,
+          responseHeaders: '',
+        }), 0);
+        return;
+      }
+      window.setTimeout(() => options.onload({
+        status: 200,
+        responseText,
+        finalUrl: options.url,
+        responseHeaders: 'content-type: text/html',
+      }), 5);
+    };
+  </script>
+  <script src="../douban-bangumi-sync.user.js"></script>
+</body>
+</html>

@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>豆瓣 Bangumi 同步助手集成测试</title>
+  <style>
+    body {
+      margin: 32px;
+      color: #252523;
+      background: #f5f2e9;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    #harness-result {
+      padding: 18px;
+      border: 1px solid #d0cbc0;
+      border-radius: 12px;
+      background: white;
+      white-space: pre-wrap;
+    }
+
+    body[data-status="pass"] #harness-result { border-color: #18794e; }
+    body[data-status="fail"] #harness-result { border-color: #dc5a45; }
+  </style>
+</head>
+<body data-status="running">
+  <h1>离线集成测试</h1>
+  <pre id="harness-result">RUNNING</pre>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const scenarioName = params.get('scenario') || 'anime-forward';
+    const doubanUserId = 'douban-test';
+    const bangumiUserId = 'bangumi-test';
+    const mockWrites = [];
+    let mockRequestCount = 0;
+
+    const emptyDoubanGrid = `
+      <html><body>
+        <span class="subject-num">0 / 0</span>
+        <div id="content"><div class="grid-view"></div></div>
+      </body></html>`;
+
+    const emptyDoubanBook = `
+      <html><body>
+        <span class="subject-num">0 / 0</span>
+        <div id="content"><ul class="subject-list"></ul></div>
+      </body></html>`;
+
+    const emptyBangumi = '<html><body><ul id="browserItemList"></ul></body></html>';
+
+    function doubanGridPage(items) {
+      return `
+        <html><body>
+          <span class="subject-num">1-${items.length} / ${items.length}</span>
+          <div id="content"><div class="grid-view">
+            ${items.map((item) => `
+              <div class="item">
+                <div class="pic"><img src=""></div>
+                <div class="info"><ul>
+                  <li class="title">
+                    <a href="https://${item.host || 'movie.douban.com'}/subject/${item.id}/">
+                      <em>${item.title}</em>${item.originalTitle ? ` / ${item.originalTitle}` : ''}
+                    </a>
+                  </li>
+                  <li class="intro">${item.info}</li>
+                  <li>
+                    ${item.rating ? `<span class="rating${item.rating}-t"></span>` : ''}
+                    <span class="date">2025-01-02</span>
+                  </li>
+                  ${item.tags ? `<li class="tags">标签: ${item.tags}</li>` : ''}
+                  ${item.comment ? `<li><span class="comment">${item.comment}</span></li>` : ''}
+                </ul></div>
+              </div>
+            `).join('')}
+          </div></div>
+        </body></html>`;
+    }
+
+    function doubanGamePage(items) {
+      return `
+        <html><body><div class="game-list">
+          ${items.map((item) => `
+            <div class="common-item">
+              <div class="pic"><img src=""></div>
+              <div class="content">
+                <div class="title">
+                  <a href="https://www.douban.com/game/${item.id}/">${item.title}</a>
+                </div>
+                <div class="desc">
+                  PC / 文字冒险 / ${item.releaseDate}
+                  <div class="rating-info">
+                    <span class="rating-star allstar${item.rating}0"></span>
+                    <span class="date">${item.collectedAt}</span>
+                  </div>
+                </div>
+                <div>${item.comment || ''}</div>
+                <div class="user-operation"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div></body></html>`;
+    }
+
+    function bangumiPage(items) {
+      return `
+        <html><body><ul id="browserItemList">
+          ${items.map((item) => `
+            <li>
+              <h3>
+                <a class="l" href="/subject/${item.id}">${item.title}</a>
+                ${item.originalTitle ? `<span class="grey">${item.originalTitle}</span>` : ''}
+              </h3>
+              <p class="info">${item.info || ''}</p>
+              <p class="collectInfo">
+                ${item.rating ? `<span class="starlight stars${item.rating}"></span>` : ''}
+                <span>2025-2-3</span>
+                ${item.tags ? `<span> / 标签: ${item.tags}</span>` : ''}
+              </p>
+              ${item.comment ? `<div id="comment_box">${item.comment}</div>` : ''}
+            </li>
+          `).join('')}
+        </ul></body></html>`;
+    }
+
+    function bangumiSearchPage(item) {
+      return bangumiPage([item]);
+    }
+
+    function doubanSearchPage(item, host) {
+      return `
+        <html><body>
+          <div class="search-result"><div class="result-list"><div class="result">
+            <div class="content">
+              <div class="title"><h3>
+                <a href="https://${host}/subject/${item.id}/">${item.title}</a>
+              </h3></div>
+              <div class="subject-cast">${item.info || ''}${item.originalTitle ? ` / 原名: ${item.originalTitle}` : ''}</div>
+            </div>
+          </div></div></div>
+        </body></html>`;
+    }
+
+    function doubanGameSearchPage(item) {
+      return `
+        <html><body>
+          <div class="search-result"><div class="result-list"><div class="result">
+            <div class="content">
+              <div class="title"><h3>
+                <a href="https://www.douban.com/game/${item.id}/">${item.title}</a>
+              </h3></div>
+              <div class="subject-cast">${item.info || ''}</div>
+            </div>
+          </div></div></div>
+        </body></html>`;
+    }
+
+    function bangumiHomePage() {
+      return `
+        <html><body>
+          <div id="dock"><ul><li class="first">
+            <a href="https://bangumi.tv/user/${bangumiUserId}" title="时光机">测试账号</a>
+          </li></ul></div>
+        </body></html>`;
+    }
+
+    function bangumiForm(subjectId) {
+      return `
+        <html><body>
+          <form id="collectBoxForm" action="/subject/${subjectId}/interest/update?gh=mock-token">
+            <input type="radio" name="interest" value="1" checked>
+            <input type="radio" name="interest" value="2">
+            <input type="radio" name="interest" value="3">
+            <input type="hidden" name="rating" value="0">
+            <input type="text" name="tags" value="">
+            <textarea name="comment"></textarea>
+            <input type="checkbox" name="privacy" value="1">
+          </form>
+        </body></html>`;
+    }
+
+    function doubanForm(subjectId) {
+      return JSON.stringify({
+        r: 0,
+        html: `
+          <form action="/j/subject/${subjectId}/interest">
+            <input type="radio" name="interest" value="wish" checked>
+            <input type="radio" name="interest" value="do">
+            <input type="radio" name="interest" value="collect">
+            <input type="hidden" name="rating" value="0">
+            <input type="text" name="tags" value="">
+            <textarea name="comment"></textarea>
+            <input type="checkbox" name="private" value="1">
+            <input type="checkbox" name="share-shuo" value="1">
+          </form>`,
+      });
+    }
+
+    function commonResponse(request, knownForms) {
+      const { url, method } = request;
+      if (url.hostname === 'bangumi.tv' && url.pathname === '/') {
+        return { text: bangumiHomePage() };
+      }
+      if (url.hostname === 'www.douban.com' && url.pathname === '/mine/') {
+        return {
+          text: '<html><body>个人主页</body></html>',
+          finalUrl: `https://www.douban.com/people/${doubanUserId}/`,
+        };
+      }
+      const bangumiUpdateId = url.pathname.match(/^\/update\/(\d+)$/)?.[1];
+      if (bangumiUpdateId && knownForms.bangumi.includes(bangumiUpdateId)) {
+        return { text: bangumiForm(bangumiUpdateId) };
+      }
+      const bangumiPostId = url.pathname.match(/^\/subject\/(\d+)\/interest\/update$/)?.[1];
+      if (method === 'POST' && bangumiPostId && knownForms.bangumi.includes(bangumiPostId)) {
+        return { text: '<html><body>保存成功</body></html>', record: true };
+      }
+      const doubanFormId = url.pathname.match(/^\/j\/subject\/(\d+)\/interest$/)?.[1];
+      if (doubanFormId && knownForms.douban.includes(doubanFormId)) {
+        if (method === 'POST') return { text: '{"r":0}', record: true };
+        return { text: doubanForm(doubanFormId) };
+      }
+      return null;
+    }
+
+    const scenarios = {
+      'anime-forward': {
+        config: {
+          direction: 'douban-bangumi',
+          media: 'anime',
+          statuses: ['wish', 'collect'],
+        },
+        expected: { add: 1, conflict: 1, noop: 0, selected: 1, writes: 1, successes: 1 },
+        forms: { bangumi: ['8322'], douban: [] },
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'movie.douban.com' && url.pathname.endsWith('/wish')) {
+            return {
+              text: doubanGridPage([{
+                id: '10001',
+                title: '未来日记',
+                originalTitle: '未来日記',
+                info: '2011-10-09(日本) / 动画 / 日语',
+              }]),
+            };
+          }
+          if (url.hostname === 'movie.douban.com' && url.pathname.endsWith('/collect')) {
+            return {
+              text: doubanGridPage([{
+                id: '10002',
+                title: '笨拙之极的上野',
+                originalTitle: '上野さんは不器用',
+                info: '2019-01-06(日本) / 动画 / 日语',
+                rating: 4,
+                comment: '本地测试短评',
+              }]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/anime\/list\/.+\/do$/.test(url.pathname)) {
+            return {
+              text: bangumiPage([{
+                id: '247417',
+                title: '笨拙之极的上野',
+                originalTitle: '上野さんは不器用',
+                info: '2019年1月6日',
+                rating: 8,
+                comment: '本地测试短评',
+              }]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/anime\/list\//.test(url.pathname)) {
+            return { text: emptyBangumi };
+          }
+          if (url.hostname === 'bangumi.tv' && url.pathname.startsWith('/subject_search/')) {
+            return {
+              text: bangumiSearchPage({
+                id: '8322',
+                title: '未来日记',
+                originalTitle: '未来日記',
+                info: '2011年10月9日',
+              }),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+
+      'book-reverse': {
+        config: {
+          direction: 'bangumi-douban',
+          media: 'book',
+          statuses: ['wish'],
+        },
+        expected: { add: 1, conflict: 0, noop: 0, selected: 1, writes: 1, successes: 1 },
+        forms: { bangumi: [], douban: ['40001'] },
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'bangumi.tv' && /\/book\/list\/.+\/wish$/.test(url.pathname)) {
+            return {
+              text: bangumiPage([{
+                id: '30001',
+                title: '星之书',
+                originalTitle: '星の本',
+                info: '2020年1月1日',
+                rating: 8,
+                tags: '小说',
+                comment: '反向同步测试',
+              }]),
+            };
+          }
+          if (url.hostname === 'book.douban.com' && /\/people\/.+\/(wish|do|collect)$/.test(url.pathname)) {
+            return { text: emptyDoubanBook };
+          }
+          if (url.hostname === 'www.douban.com' && url.pathname === '/search') {
+            return {
+              text: doubanSearchPage({
+                id: '40001',
+                title: '星之书',
+                originalTitle: '星の本',
+                info: '2020 / 图书',
+              }, 'book.douban.com'),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+
+      'music-two-way': {
+        config: {
+          direction: 'two-way',
+          media: 'music',
+          statuses: ['wish', 'collect'],
+        },
+        expected: { add: 2, conflict: 1, noop: 1, selected: 2, writes: 2, successes: 2 },
+        forms: { bangumi: ['93001'], douban: ['94001'] },
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'music.douban.com' && url.pathname.endsWith('/wish')) {
+            return {
+              text: doubanGridPage([{
+                id: '91001',
+                title: 'Alpha Album',
+                info: '2021-01-01 / 测试艺人',
+                host: 'music.douban.com',
+              }]),
+            };
+          }
+          if (url.hostname === 'music.douban.com' && url.pathname.endsWith('/collect')) {
+            return {
+              text: doubanGridPage([
+                {
+                  id: '91002',
+                  title: 'Shared Album',
+                  info: '2020-01-01 / 测试艺人',
+                  host: 'music.douban.com',
+                },
+                {
+                  id: '91003',
+                  title: 'Conflict Album',
+                  info: '2019-01-01 / 测试艺人',
+                  host: 'music.douban.com',
+                },
+              ]),
+            };
+          }
+          if (url.hostname === 'music.douban.com' && url.pathname.endsWith('/do')) {
+            return { text: emptyDoubanGrid };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/music\/list\/.+\/collect$/.test(url.pathname)) {
+            return {
+              text: bangumiPage([
+                { id: '92002', title: 'Shared Album', info: '2020年1月1日' },
+                { id: '92004', title: 'Beta Album', info: '2022年1月1日' },
+              ]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/music\/list\/.+\/do$/.test(url.pathname)) {
+            return {
+              text: bangumiPage([
+                { id: '92003', title: 'Conflict Album', info: '2019年1月1日' },
+              ]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/music\/list\//.test(url.pathname)) {
+            return { text: emptyBangumi };
+          }
+          if (url.hostname === 'bangumi.tv' && url.pathname.startsWith('/subject_search/')) {
+            return {
+              text: bangumiSearchPage({
+                id: '93001',
+                title: 'Alpha Album',
+                info: '2021年1月1日',
+              }),
+            };
+          }
+          if (url.hostname === 'www.douban.com' && url.pathname === '/search') {
+            return {
+              text: doubanSearchPage({
+                id: '94001',
+                title: 'Beta Album',
+                info: '2022 / 音乐',
+              }, 'music.douban.com'),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+
+      'game-forward': {
+        config: {
+          direction: 'douban-bangumi',
+          media: 'game',
+          statuses: ['wish'],
+        },
+        expected: { add: 1, conflict: 0, noop: 0, selected: 1, writes: 1, successes: 1 },
+        forms: { bangumi: ['95001'], douban: [] },
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'www.douban.com' && url.pathname.endsWith('/games')) {
+            return {
+              text: doubanGamePage([{
+                id: '11528014',
+                title: '428 被封锁的涩谷',
+                releaseDate: '2008-12-04',
+                collectedAt: '2026-06-11',
+                rating: 5,
+              }]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/game\/list\//.test(url.pathname)) {
+            return { text: emptyBangumi };
+          }
+          if (url.hostname === 'bangumi.tv' && url.pathname.startsWith('/subject_search/')) {
+            return {
+              text: bangumiSearchPage({
+                id: '95001',
+                title: '428 被封锁的涩谷',
+                info: '2008年12月4日',
+              }),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+
+      'game-reverse-dry': {
+        config: {
+          direction: 'bangumi-douban',
+          media: 'game',
+          statuses: ['wish'],
+        },
+        expected: { add: 1, conflict: 0, noop: 0, selected: 1, writes: 0, successes: 0 },
+        forms: { bangumi: [], douban: [] },
+        execute: false,
+        testSnapshotReuse: true,
+        testSnapshotTransfer: true,
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'bangumi.tv' && /\/game\/list\/.+\/wish$/.test(url.pathname)) {
+            return {
+              text: bangumiPage([{
+                id: '98001',
+                title: '魔法使之夜',
+                originalTitle: '魔法使いの夜',
+                info: '2012年4月12日',
+              }]),
+            };
+          }
+          if (url.hostname === 'www.douban.com' && url.pathname.endsWith('/games')) {
+            return { text: '<html><body><div class="game-list"></div></body></html>' };
+          }
+          if (url.hostname === 'www.douban.com' && url.pathname === '/search') {
+            if (url.searchParams.get('cat') !== '3114') {
+              return { status: 400, text: '游戏搜索分类错误' };
+            }
+            return {
+              text: doubanGameSearchPage({
+                id: '99001',
+                title: '魔法使之夜',
+                info: '2012-04-12 / 文字冒险',
+              }),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+
+      'real-filter': {
+        config: {
+          direction: 'douban-bangumi',
+          media: 'real',
+          statuses: ['wish'],
+        },
+        expected: { add: 1, conflict: 0, noop: 0, selected: 1, writes: 0, successes: 0 },
+        forms: { bangumi: [], douban: [] },
+        execute: false,
+        handle(request) {
+          const { url } = request;
+          if (url.hostname === 'movie.douban.com' && url.pathname.endsWith('/wish')) {
+            return {
+              text: doubanGridPage([
+                {
+                  id: '96001',
+                  title: '动画占位',
+                  info: '2023-01-01(日本) / 动画 / 奇幻',
+                },
+                {
+                  id: '96002',
+                  title: '漫长的季节',
+                  info: '2023-04-22(中国大陆) / 剧情 / 家庭 / 犯罪',
+                },
+              ]),
+            };
+          }
+          if (url.hostname === 'bangumi.tv' && /\/real\/list\//.test(url.pathname)) {
+            return { text: emptyBangumi };
+          }
+          if (url.hostname === 'bangumi.tv' && url.pathname.startsWith('/subject_search/')) {
+            return {
+              text: bangumiSearchPage({
+                id: '97001',
+                title: '漫长的季节',
+                info: '2023年4月22日',
+              }),
+            };
+          }
+          return commonResponse(request, this.forms);
+        },
+      },
+    };
+
+    const scenario = scenarios[scenarioName];
+    if (!scenario) throw new Error(`未知场景：${scenarioName}`);
+
+    const mockStorage = {
+      'dbbs-config-v1': {
+        doubanProfile: doubanUserId,
+        bangumiProfile: `https://bangumi.tv/user/${bangumiUserId}`,
+        writeDelaySeconds: 2,
+        overwriteMetadata: false,
+        readGapMs: 900,
+        ...scenario.config,
+      },
+    };
+
+    window.GM_getValue = (key, fallback) => mockStorage[key] ?? fallback;
+    window.GM_setValue = (key, value) => {
+      mockStorage[key] = value;
+    };
+    window.GM_deleteValue = (key) => {
+      delete mockStorage[key];
+    };
+    window.GM_registerMenuCommand = () => {};
+    window.GM_xmlhttpRequest = (options) => {
+      mockRequestCount += 1;
+      const request = {
+        method: String(options.method || 'GET').toUpperCase(),
+        url: new URL(options.url),
+        data: options.data || '',
+      };
+      const response = scenario.handle(request);
+      window.setTimeout(() => {
+        if (!response) {
+          options.onload({
+            status: 404,
+            responseText: '',
+            finalUrl: options.url,
+            responseHeaders: '',
+          });
+          return;
+        }
+        if (response.record) {
+          mockWrites.push({
+            method: request.method,
+            url: request.url.href,
+            data: request.data,
+          });
+        }
+        options.onload({
+          status: response.status || 200,
+          responseText: response.text || '',
+          finalUrl: response.finalUrl || options.url,
+          responseHeaders: 'content-type: text/html',
+        });
+      }, 5);
+    };
+  </script>
+  <script src="../douban-bangumi-sync.user.js"></script>
+  <script>
+    function waitFor(predicate, timeoutMs, label) {
+      const startedAt = Date.now();
+      return new Promise((resolve, reject) => {
+        const check = () => {
+          if (predicate()) {
+            resolve();
+            return;
+          }
+          if (Date.now() - startedAt >= timeoutMs) {
+            reject(new Error(`等待超时：${label}`));
+            return;
+          }
+          window.setTimeout(check, 50);
+        };
+        check();
+      });
+    }
+
+    function readStats(shadow) {
+      return Object.fromEntries(
+        Array.from(shadow.querySelectorAll('[data-stat]'))
+          .map((element) => [element.dataset.stat, Number(element.textContent)]),
+      );
+    }
+
+    function assertEqual(actual, expected, label) {
+      if (actual !== expected) {
+        throw new Error(`${label}：期望 ${expected}，实际 ${actual}`);
+      }
+    }
+
+    async function runIntegrationScenario() {
+      const result = document.querySelector('#harness-result');
+      const shadow = document.querySelector('#dbbs-root')?.shadowRoot;
+      if (!shadow) throw new Error('同步助手没有挂载');
+
+      shadow.querySelector('.launcher').click();
+      shadow.querySelector('.preview').click();
+      await waitFor(
+        () => /预览已生成|扫描已停止|请求失败|结构无法识别/.test(shadow.querySelector('.log').textContent),
+        30000,
+        'dry-run',
+      );
+
+      const log = shadow.querySelector('.log').textContent;
+      if (!/预览已生成/.test(log)) throw new Error(`dry-run 失败：${log}`);
+      const stats = readStats(shadow);
+      for (const key of ['add', 'conflict', 'noop']) {
+        assertEqual(stats[key], scenario.expected[key], `${key} 汇总`);
+      }
+      const selected = Array.from(shadow.querySelectorAll('tbody input[data-action="select"]'))
+        .filter((checkbox) => checkbox.checked).length;
+      assertEqual(selected, scenario.expected.selected, '默认勾选数');
+
+      let quickReuseRequests = null;
+      let snapshotReuseRequests = null;
+      let snapshotTransferImported = null;
+      if (scenario.testSnapshotReuse) {
+        const firstPreviewRequests = mockRequestCount;
+        shadow.querySelector('.preview').click();
+        await waitFor(
+          () => /预览已生成/.test(shadow.querySelector('.log').textContent),
+          30000,
+          '快速复用预览',
+        );
+        quickReuseRequests = mockRequestCount - firstPreviewRequests;
+        if (quickReuseRequests <= 0 || quickReuseRequests >= firstPreviewRequests) {
+          throw new Error(
+            `快速复用请求数异常：首次 ${firstPreviewRequests}，复用 ${quickReuseRequests}`,
+          );
+        }
+
+        const previewMode = shadow.querySelector('[name="previewMode"]');
+        previewMode.value = 'snapshot';
+        previewMode.dispatchEvent(new Event('change', { bubbles: true }));
+        const beforeSnapshot = mockRequestCount;
+        shadow.querySelector('.preview').click();
+        await waitFor(
+          () => /预览已生成/.test(shadow.querySelector('.log').textContent),
+          30000,
+          '零请求快照预览',
+        );
+        snapshotReuseRequests = mockRequestCount - beforeSnapshot;
+        assertEqual(snapshotReuseRequests, 0, '零请求快照预览请求数');
+        if (!shadow.querySelector('.execute').disabled) {
+          throw new Error('未经校验的快照预览不应允许执行');
+        }
+      }
+
+      if (scenario.testSnapshotTransfer) {
+        const storedSnapshots = Object.values(
+          mockStorage['dbbs-collection-snapshots-v1'] || {},
+        );
+        if (!storedSnapshots.length) throw new Error('没有可供导出的收藏快照');
+        if (shadow.querySelector('.export-snapshots').disabled) {
+          throw new Error('有快照时导出收藏快照按钮不应禁用');
+        }
+        const snapshotPayload = {
+          schema: 'douban-bangumi-collection-snapshots',
+          version: 1,
+          parserVersion: 1,
+          exportedAt: new Date().toISOString(),
+          scriptVersion: 'test',
+          snapshots: storedSnapshots.map((snapshot) => ({
+            scope: snapshot.scope,
+            savedAt: snapshot.savedAt,
+            verification: snapshot.verification,
+            items: snapshot.items,
+          })),
+        };
+        if (JSON.stringify(snapshotPayload).includes('contentHash')) {
+          throw new Error('收藏快照导出数据不应包含哈希');
+        }
+
+        shadow.querySelector('.clear-snapshots').click();
+        const input = shadow.querySelector('.snapshot-file');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(
+          [JSON.stringify(snapshotPayload)],
+          'collection-snapshots.json',
+          { type: 'application/json' },
+        ));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await waitFor(
+          () => shadow.querySelector('.snapshot-import-confirm').classList.contains('visible'),
+          5000,
+          '收藏快照导入确认',
+        );
+        shadow.querySelector('.confirm-snapshot-import').click();
+        const importedCount = Object.keys(
+          mockStorage['dbbs-collection-snapshots-v1'] || {},
+        ).length;
+        assertEqual(importedCount, storedSnapshots.length, '导入后的收藏快照数');
+        snapshotTransferImported = true;
+      }
+
+      if (scenario.execute !== false) {
+        const execute = shadow.querySelector('.execute');
+        if (execute.disabled) throw new Error('执行按钮意外禁用');
+        execute.click();
+        const confirm = shadow.querySelector('.confirm');
+        if (!confirm.classList.contains('visible')) throw new Error('真实写入二次确认未显示');
+        shadow.querySelector('.confirm-run').click();
+        await waitFor(
+          () => /本轮队列结束|写入前检查未通过|队列已停止/.test(shadow.querySelector('.log').textContent),
+          25000,
+          '写入队列',
+        );
+      }
+
+      const successes = Array.from(shadow.querySelectorAll('tbody tr[data-state="success"]')).length;
+      assertEqual(successes, scenario.expected.successes, '成功行数');
+      assertEqual(mockWrites.length, scenario.expected.writes, 'mock 写入数');
+      if (scenario.execute !== false && scenario.expected.writes > 0) {
+        const invalidatedSites = scenario.config.direction === 'two-way'
+          ? ['douban', 'bangumi']
+          : [scenario.config.direction === 'douban-bangumi' ? 'bangumi' : 'douban'];
+        const remainingSnapshots = Object.values(
+          mockStorage['dbbs-collection-snapshots-v1'] || {},
+        );
+        for (const site of invalidatedSites) {
+          if (remainingSnapshots.some((snapshot) => snapshot.scope?.site === site)) {
+            throw new Error(`真实写入后 ${site} 收藏快照没有失效`);
+          }
+        }
+      }
+
+      if (scenarioName === 'book-reverse') {
+        if (!mockWrites[0]?.data.includes('interest=wish')) {
+          throw new Error('Bangumi → 豆瓣状态没有写成 wish');
+        }
+      }
+      if (scenarioName === 'music-two-way') {
+        const payloads = mockWrites.map((write) => decodeURIComponent(write.data));
+        if (!payloads.some((data) => data.includes('interest=1'))) {
+          throw new Error('双向同步缺少写往 Bangumi 的 wish 状态');
+        }
+        if (!payloads.some((data) => data.includes('interest=collect'))) {
+          throw new Error('双向同步缺少写往豆瓣的 collect 状态');
+        }
+      }
+
+      document.body.dataset.status = 'pass';
+      result.textContent = JSON.stringify({
+        status: 'PASS',
+        scenario: scenarioName,
+        stats,
+        selected,
+        writes: mockWrites.length,
+        successes,
+        quickReuseRequests,
+        snapshotReuseRequests,
+        snapshotTransferImported,
+      }, null, 2);
+    }
+
+    runIntegrationScenario().catch((error) => {
+      const shadow = document.querySelector('#dbbs-root')?.shadowRoot;
+      document.body.dataset.status = 'fail';
+      document.querySelector('#harness-result').textContent = JSON.stringify({
+        status: 'FAIL',
+        scenario: scenarioName,
+        error: error.message || String(error),
+        log: shadow?.querySelector('.log')?.textContent || '',
+      }, null, 2);
+    });
+  </script>
+</body>
+</html>
